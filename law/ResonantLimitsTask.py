@@ -38,6 +38,18 @@ class ResonantLimitsTask(CardTask):
 
     check_card_eras = True
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if not self.all_cards and self.is_nonresonant(self.this_card):
+            raise ValueError(
+                f"{self.get_task_family()}: card '{self.this_card}' has no model parameters, "
+                "so it is non-resonant: its limits are NonResonantLimitsTask's"
+            )
+
+    def card_has_work(self, card):
+        # a non-resonant card has no mass to scan: NonResonantLimitsTask does its limits
+        return not self.is_nonresonant(card)
+
     def store_parts(self):
         return super().store_parts() + ("combined",)
 

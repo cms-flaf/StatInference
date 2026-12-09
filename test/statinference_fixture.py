@@ -124,6 +124,30 @@ def card(preprocess):
     )
 
 
+#: a non-resonant card (no model parameters): one point per era, whose mass is None
+NONRES_VARIABLE = "DNN_nonres"
+NONRES_CARD = f"""
+analysis: test
+type: nonresonant
+model:
+  parameters: [ ]
+  input_file_pattern: ${{ERA}}/{NONRES_VARIABLE}/{NONRES_VARIABLE}.root
+eras: [ {GROUP}, {ERA_A}, {ERA_C} ]
+era_groups:
+  {GROUP}: [ {ERA_A}, {ERA_B} ]
+channels: [ eE, muMu ]
+categories: [ res2b ]
+input_categories:
+  res2b: OS_Iso/res2b
+processes:
+  - process: data_obs
+    is_data: true
+  - process: Signal
+    is_signal: true
+  - TT
+"""
+
+
 #: the analysis configuration; {store} is the scratch directory the file systems point to,
 #: {card} the datacard configuration StatInference reads
 FILES = {
@@ -153,6 +177,7 @@ StatInference:
     ),
     "config/Datacards/card.yaml": card(preprocess=False),
     "config/Datacards/card_preprocess.yaml": card(preprocess=True),
+    "config/Datacards/card_nonres.yaml": NONRES_CARD,
 }
 for _era in ERAS + (EXTRA_ERA,):
     FILES[f"config/{_era}/processes.yaml"] = "data:\n  datasets: [ Data ]\n"

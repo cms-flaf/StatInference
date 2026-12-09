@@ -12,8 +12,9 @@ from StatInference.common.tools import importROOT
 from .StatInferenceTask import CardTask
 from .CreateDatacardsTask import CreateDatacardsTask
 
-# Key of the cross-era combination in the output, next to the era names. Not an era name,
-# and deliberately not one a configuration could declare.
+# Key of the cross-era combination in limits.json, next to the era names, and the name of
+# its datacards directory (as ResonantLimitsTask's). A card may not declare an era of this
+# name -- __init__ refuses one -- so the two never collide.
 COMBINED_KEY = "combined"
 
 # combine's quantileExpected of each expected limit, by the name it is stored under
@@ -50,10 +51,15 @@ class NonResonantLimitsTask(CardTask):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        if self.card and not self.is_nonresonant(self.card):
+        if not self.all_cards and not self.is_nonresonant(self.this_card):
             raise ValueError(
-                f"{self.get_task_family()}: card '{self.card}' has model parameters, so it "
-                "is resonant: its limits are ResonantLimitsTask's"
+                f"{self.get_task_family()}: card '{self.this_card}' has model parameters, so "
+                "it is resonant: its limits are ResonantLimitsTask's"
+            )
+        if not self.all_cards and COMBINED_KEY in self.get_all_eras(self.this_card):
+            raise ValueError(
+                f"{self.get_task_family()}: card '{self.this_card}' declares an era named "
+                f"'{COMBINED_KEY}', which is the name of the cross-era combination"
             )
 
     def card_has_work(self, card):
@@ -171,6 +177,8 @@ class NonResonantLimitsTask(CardTask):
         has to run the chain through. Raises only when there is no limit tree at all."""
         ROOT = importROOT()
         f = ROOT.TFile.Open(path)
+        if not f or f.IsZombie():
+            raise RuntimeError(f"cannot open the combine output {path}")
         try:
             tree = f.Get("limit")
             if not tree:
@@ -193,7 +201,7 @@ class NonResonantLimitsTask(CardTask):
             )
         return {
             "expected": expected,
-            "observed": observed_values[0] if observed else None,
+            "observed": observed_values[0] if observed and observed_values else None,
         }
 
     def run(self):

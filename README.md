@@ -125,9 +125,11 @@ The name is used for the law branches (`{card, era[, mass]}`), the output paths
 (`Datacards/<card>/<era>/...`, `ResonantLimitsTask/<card>/...`, `LimitPlots/<card>`,
 `ImpactPlots/<card>`); it does not appear in the datacards.
 
-- **`--card <name>`** on `ResonantLimitsTask`, `PlotResonantLimitsTask` and
-  `PlotPullsAndImpactsTask` builds, preprocesses and fits that card only. Without it they run
-  every card; the plot tasks leave out (and name) a card that declares no plots.
+- **`--card <name>`** on `ResonantLimitsTask`, `PlotResonantLimitsTask`,
+  `PlotPullsAndImpactsTask` and `NonResonantLimitsTask` builds, preprocesses and fits that card
+  only. Without it they run every card; the plot tasks leave out (and name) a card that
+  declares no plots, and each limits task leaves out the cards of the other kind (see
+  *Non-resonant cards*).
 - `--era` must still hold the eras of **every** card, also with `--card`: the datacard
   workflows' branch maps are built over all cards. A task refuses a missing era when it is
   constructed.
@@ -153,6 +155,40 @@ python3 StatInference/common/card_config.py <card.yaml>
 The chain hands its scripts (the preprocess step, `create_datacards.py`) the merged card as one
 file, `card_config.yaml`, kept next to their output. See `common/card_config.py` for the rules.
 
+## Non-resonant cards
+
+A card whose model has no parameters is non-resonant:
+
+```yaml
+model:
+  parameters: [ ]
+  input_file_pattern: ${ERA}/ggF_DNN_HH/ggF_DNN_HH.root
+```
+
+It has no mass scan: `CreateDatacardsTask` builds one branch per card era, with mass `None`
+(the `{card, era, mass}` layout of the resonant cards), writes it to
+`Datacards/<card>/<era>/` without a mass directory and passes no `--param_values`. A
+`preprocess:` step is not supported for it. Only an explicit `parameters: [ ]` makes a card
+non-resonant; a model without the key raises.
+
+- **`NonResonantLimitsTask`** computes the asymptotic CLs upper limit on the signal strength
+  `r` of each card era and of the combination of its top-level eras: `text2workspace.py`
+  with combine's default physics model (`r` scales every signal process of the card) and
+  `combine -M AsymptoticLimits`, blinded unless `--unblinded`. It writes
+  `NonResonantLimitsTask/<card>/combined/limits.json`, `{"limits": {<era> | "combined":
+  {"expected": {"2.5", "16", "50", "84", "97.5"}, "observed"}}}`, and the combined card to
+  `Datacards/<card>/combined`; a card era may not be named `combined`. A limit combine did
+  not compute is `null`, with a warning, as dhi leaves it NaN.
+- **`NonResonantLimitsAndHistPlotTask`** is its counterpart of
+  `ResonantLimitsAndHistPlotTask`: the limits and the HistPlots of the histograms behind them.
+- `ResonantLimitsTask` leaves non-resonant cards out and `NonResonantLimitsTask` resonant ones;
+  each refuses the other kind given with `--card`.
+- **`allow_no_background: true`** in a card makes `NonResonantLimitsTask` run
+  `text2workspace.py --X-allow-no-background`, which accepts a bin without background. Meant
+  for integration-test cards, whose few events can leave a bin empty; such a card also needs
+  `allow_zero_integral: true` on its Asimov `data_obs`, or the datacard step refuses the
+  empty histogram. Analysis cards leave both unset.
+
 ## Unit tests
 
 `test/test_law_chain.py` checks the law tasks on the real FLAF and law classes over a scratch
@@ -161,7 +197,10 @@ histograms it reads and the commands it runs. `test/test_card_eras.py` checks th
 workflows over several eras, and `test/test_shape_plots.py` which histograms the shape plots
 of a card show, for categories read through `input_categories`.
 `test/test_card_config.py` checks the card loader's merge rules and a chain over several
-cards, one of them with an include (not yet in the `unit-tests` workflow's file list).
+cards, one of them with an include. `test/test_nonresonant.py` checks a non-resonant card next
+to a resonant one: its branches, outputs and inputs, which limits task takes which card, and
+`read_limits` on hand-made combine outputs (that part only with ROOT). It is not yet in the
+`unit-tests` workflow's file list.
 They need no ROOT, Combine or dhi. The `unit-tests` workflow runs them against a pinned FLAF
 commit; to run them locally, put a FLAF checkout at that commit (`ref:` in
 `.github/workflows/unit-tests.yaml`) next to this one and run from the directory holding both:

@@ -288,8 +288,18 @@ class StatInferenceTask(Task):
     def is_nonresonant(self, card=None):
         """A model without parameters (``parameters: [ ]``): no mass scan. Such a card is
         built as a single point per era whose mass is None, so it keeps the
-        (card, era, mass) branch layout of the resonant cards."""
-        return not self.get_config_data(card)["model"].get("parameters")
+        (card, era, mass) branch layout of the resonant cards.
+
+        Only an explicit empty list makes a card non-resonant: a card that omits
+        `parameters` raises, so a resonant card that forgot it is not silently built
+        without its mass scan."""
+        model = self.get_config_data(card)["model"]
+        if "parameters" not in model:
+            raise ValueError(
+                f"{self.datacard_config_path(card)}: the model declares no 'parameters'; "
+                "set 'parameters: [ ]' for a model without parameters (non-resonant)"
+            )
+        return not model["parameters"]
 
     @staticmethod
     def point_has_mass(point, mass):
@@ -328,15 +338,14 @@ class StatInferenceTask(Task):
         data = self.get_config_data(card)
         model = data["model"]
         pattern = model["input_file_pattern"]
-        parameters = model.get("parameters", [])
-        if not parameters:
+        if self.is_nonresonant(card):
             # Non-resonant: no mass scan -- one point with no parameters, whose
             # variable the configuration names directly in input_file_pattern.
             rel = Template(pattern).safe_substitute({"ERA": "ERA"})
             variable = os.path.basename(os.path.dirname(rel))
             return {variable: [{}]}
 
-        param_name = parameters[0]
+        param_name = model["parameters"][0]
         points = {}
         for mass in self.get_masses(card):
             rel = Template(pattern).safe_substitute({"ERA": "ERA", param_name: mass})
