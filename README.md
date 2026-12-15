@@ -153,6 +153,34 @@ python3 StatInference/common/card_config.py <card.yaml>
 The chain hands its scripts (the preprocess step, `create_datacards.py`) the merged card as one
 file, `card_config.yaml`, kept next to their output. See `common/card_config.py` for the rules.
 
+## Datacard issues
+
+`create_datacards.py` writes, next to the datacards, one JSON file per parameter point with
+the non-fatal problems met while building them: `datacard_issues_<param>.json` (for example
+`datacard_issues_MX_300.json`; `datacard_issues.json` for a card with no single parameter
+point). It is named per point because the limits step stages every mass point of a card into
+one directory. The file holds a `summary` of counts and one list per category
+(`dc_make/issues.py`):
+
+- `nominal_fallbacks`: shape variations replaced by the nominal shape, because they could not
+  be made into a valid histogram. Each record gives the reasons (`zero_integral`,
+  `negative_integral`, `non_finite_bins`, `negative_bin_in_signal_bins`,
+  `negative_bin_beyond_n_sigma`, `negative_bin_not_allowed`, `negative_bins_exceed_donors`,
+  `zero_integral_after_balancing`), the nominal and varied bins, and how the uncertainty
+  entered the card there (`treatment`: `shape`, `lnN` or `ignored`). A warning is printed for
+  each, except where nominal and variation are both empty (a process with no events in the
+  bin, `empty_nominal` and `empty_variation`).
+- `negative_bins_rebalanced`: nominal or varied shapes whose negative bins were set to zero and
+  balanced against other bins.
+- `empty_nominals`: nominal shapes accepted with a zero or negative integral.
+- `skipped_signals`: signal processes left out of a bin for lack of a nominal shape.
+- `ignored_uncertainties`: uncertainties dropped from a bin as below the lnN threshold.
+- `unused_uncertainties`: configured uncertainties that reached no bin of the card.
+
+Non-finite numbers are written as the strings `"nan"`, `"inf"` and `"-inf"`, so the file is
+standard JSON. `test/test_datacard_issues.py` checks it (needs ROOT; not in the `unit-tests`
+workflow).
+
 ## Unit tests
 
 `test/test_law_chain.py` checks the law tasks on the real FLAF and law classes over a scratch

@@ -59,6 +59,7 @@ create_datacards_module = importlib.import_module(
 )
 preprocess_module = importlib.import_module("StatInference.law.PreprocessShapesTask")
 limits_module = importlib.import_module("StatInference.law.ResonantLimitsTask")
+issues_module = importlib.import_module("StatInference.dc_make.issues")
 dhi_workflow_module = importlib.import_module("StatInference.law.dhi_workflow")
 plot_mixin_module = importlib.import_module("StatInference.law.DhiPlotMixin")
 
@@ -790,6 +791,22 @@ class StageMassDirTest(unittest.TestCase):
                 "plots/MX_300/DNN_eE_SR_res2b.pdf",
                 "plots/MX_1000/DNN_eE_SR_res2b.pdf",
             },
+        )
+
+    def test_the_issues_files_of_two_masses_stage_side_by_side(self):
+        # every mass point writes its own issues file next to its datacards
+        names = []
+        for mass in (300, 1000):
+            name = issues_module.issues_file_name([f"MX_{mass}"])
+            names.append(name)
+            src = self.mass_dir(mass, [f"datacard_{mass}.txt", name])
+            self.merge(src, self.dest, f"MX_{mass}")
+        self.assertEqual(
+            names, ["datacard_issues_MX_300.json", "datacard_issues_MX_1000.json"]
+        )
+        self.assertEqual(
+            self.tree(),
+            {"datacard_300.txt", "datacard_1000.txt", *names},
         )
 
     def test_a_path_written_by_two_masses_raises(self):

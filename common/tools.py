@@ -318,6 +318,10 @@ class NegativeBinSolution:
         self.negative_bins_within_error = set()
         self.relevant_negative_bins = set()
         self.changed_bins = set()
+        # bins whose content is NaN or infinite: the histogram is not accepted
+        self.non_finite_bins = set()
+        # the negative bins outweigh the positive bins outside the relevant bins
+        self.donors_insufficient = False
 
 
 def resolveNegativeBins(
@@ -337,6 +341,11 @@ def resolveNegativeBins(
 
     solution = NegativeBinSolution()
     solution.integral = np.sum(bin_contents)
+    non_finite = ~np.isfinite(bin_contents)
+    if np.any(non_finite):
+        solution.non_finite_bins = {bin_numbers[i] for i in np.flatnonzero(non_finite)}
+        solution.accepted = False
+        return solution
     if solution.integral == 0:
         solution.has_zero_integral = True
         solution.accepted = allow_zero_integral
@@ -372,6 +381,7 @@ def resolveNegativeBins(
             solution.accepted = False
 
     if abs(negative_integral) > donor_integral:
+        solution.donors_insufficient = True
         solution.accepted = False
 
     if not solution.accepted or len(solution.negative_bins) == 0:
