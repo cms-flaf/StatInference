@@ -24,7 +24,7 @@ from .uncertainty import (
     ShapeUncertainty,
 )
 from .model import Model
-from .issues import ISSUE_CATEGORIES, DatacardIssues
+from .issues import ISSUE_CATEGORIES, DatacardIssues, fallback_reasons
 from .binner import Binner
 
 ROOT = importROOT()
@@ -1031,30 +1031,6 @@ class DatacardMaker:
                 record,
             )
 
-    @staticmethod
-    def fallbackReasons(solution, final_integral, process):
-        """Why resolveOrRaiseNegativeBins did not accept a variation, from the solution of
-        resolveNegativeBins and the integral after its balancing. Every reason that holds is
-        listed."""
-        if solution.non_finite_bins:
-            return ["non_finite_bins"]
-        if solution.has_zero_integral:
-            return ["zero_integral"]
-        if solution.has_negative_integral:
-            return ["negative_integral"]
-        reasons = []
-        if solution.relevant_negative_bins:
-            reasons.append("negative_bin_in_signal_bins")
-        if solution.negative_bins - solution.negative_bins_within_error:
-            reasons.append("negative_bin_beyond_n_sigma")
-        if solution.negative_bins and not process.allow_negative_bins_within_error:
-            reasons.append("negative_bin_not_allowed")
-        if solution.donors_insufficient:
-            reasons.append("negative_bins_exceed_donors")
-        if solution.accepted and final_integral <= 0:
-            reasons.append("zero_integral_after_balancing")
-        return reasons
-
     def _binRecord(self, process_name, era, channel, category, param_str):
         return {
             "process": process_name,
@@ -1091,7 +1067,7 @@ class DatacardMaker:
         if self.issues.get("nominal_fallbacks", key) is not None:
             return
         n_bins = hist.GetNbinsX()
-        reasons = self.fallbackReasons(solution, final_integral, process)
+        reasons = fallback_reasons(solution, final_integral, process)
         nominal_bins = [nominal.GetBinContent(n) for n in range(1, n_bins + 1)]
         variation_bins = [hist.GetBinContent(n) for n in range(1, n_bins + 1)]
         record = self._binRecord(process.name, era, channel, category, param_str)

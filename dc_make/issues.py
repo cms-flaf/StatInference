@@ -10,7 +10,7 @@ Categories (each a list of records in the file, and a count in its "summary"):
 - ignored_uncertainties: uncertainties dropped from a bin as below the lnN threshold;
 - unused_uncertainties: configured uncertainties that reached no bin of the card.
 
-No ROOT here: the staging of the law chain and its tests use the file name.
+No ROOT here: the staging of the law chain uses the file name, and the tests run without ROOT.
 """
 
 import json
@@ -36,9 +36,34 @@ def issues_file_name(param_strs):
     directory, so a fixed name would collide there. A card with several (or no) parameter
     points gets the plain name.
     """
-    params = sorted(set(param_strs))
+    # a model without parameters has the empty parameter point
+    params = sorted({p for p in param_strs if p})
     suffix = f"_{params[0]}" if len(params) == 1 else ""
     return f"{ISSUES_FILE_PREFIX}{suffix}.json"
+
+
+def fallback_reasons(solution, final_integral, process):
+    """Why resolveOrRaiseNegativeBins did not accept a variation, from the solution of
+    resolveNegativeBins and the integral after its balancing. Every reason that holds is
+    listed."""
+    if solution.non_finite_bins:
+        return ["non_finite_bins"]
+    if solution.has_zero_integral:
+        return ["zero_integral"]
+    if solution.has_negative_integral:
+        return ["negative_integral"]
+    reasons = []
+    if solution.relevant_negative_bins:
+        reasons.append("negative_bin_in_signal_bins")
+    if solution.negative_bins - solution.negative_bins_within_error:
+        reasons.append("negative_bin_beyond_n_sigma")
+    if solution.negative_bins and not process.allow_negative_bins_within_error:
+        reasons.append("negative_bin_not_allowed")
+    if solution.donors_insufficient:
+        reasons.append("negative_bins_exceed_donors")
+    if solution.accepted and final_integral <= 0:
+        reasons.append("zero_integral_after_balancing")
+    return reasons
 
 
 def _json_safe(value):

@@ -179,7 +179,7 @@ one directory. The file holds a `summary` of counts and one list per category
 
 Non-finite numbers are written as the strings `"nan"`, `"inf"` and `"-inf"`, so the file is
 standard JSON. `test/test_datacard_issues.py` checks it (needs ROOT; not in the `unit-tests`
-workflow).
+workflow), and `test/test_issues.py` the file name and the reasons (no ROOT; in the workflow).
 
 ## Unit tests
 

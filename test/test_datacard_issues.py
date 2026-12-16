@@ -17,6 +17,8 @@ Two synthetic runs:
 - FULL_CHILD runs createDatacards on a small card (CombineHarvester mocked where it is not
   installed), for how each uncertainty entered the card and the categories filled there.
 
+The parts without ROOT (file name, reasons) are tested in test_issues.py.
+
 Needs ROOT: run inside an analysis environment (source env.sh).
 """
 
@@ -25,7 +27,6 @@ import os
 import subprocess
 import sys
 import tempfile
-import types
 import unittest
 
 import pytest
@@ -249,6 +250,13 @@ cr = {k: v for k, v in sr.items() if not k.startswith("Signal")}
 tmp, out = sys.argv[2], sys.argv[3]
 write_input(os.path.join(tmp, "Run3_2022_300.root"), {("eE", "SR"): sr, ("eE", "CR"): cr})
 maker = DatacardMaker(os.path.join(tmp, "card.yaml"), tmp)
+if isinstance(maker.cb, mock.MagicMock):
+    # the mock has to remember the uncertainties added to it, as CombineHarvester does
+    added = []
+    selection = mock.MagicMock()
+    selection.AddSyst.side_effect = lambda cb, name, *args: added.append(name)
+    maker.cbCopy = lambda *args: selection
+    maker.cb.syst_name_set.side_effect = lambda: set(added)
 maker.createDatacards(out)
 """
 
@@ -455,7 +463,8 @@ class TestCreateDatacards(unittest.TestCase):
 
     def test_an_uncertainty_reaching_no_bin_is_listed(self):
         unused = {r["uncertainty"] for r in self.issues["unused_uncertainties"]}
-        self.assertIn("u_never", unused)
+        # u_tiny is ignored in every bin; u_shape and u_flat are in the card
+        self.assertEqual(unused, {"u_never", "u_tiny"})
 
     def test_the_summary_counts_every_category(self):
         summary = self.issues["summary"]
@@ -468,72 +477,6 @@ class TestCreateDatacards(unittest.TestCase):
             "unused_uncertainties",
         ):
             self.assertEqual(summary[category], len(self.issues[category]), category)
-
-
-class TestFallbackReasons(unittest.TestCase):
-    """Every reason, from a stand-in solution: zero_integral_after_balancing cannot come out
-    of a real histogram (the balancing keeps the integral, which was positive)."""
-
-    @classmethod
-    def setUpClass(cls):
-        if checkout_parent not in sys.path:
-            sys.path.insert(0, checkout_parent)
-
-    def reasons(self, process_allows=True, final_integral=1.0, **fields):
-        from unittest import mock
-
-        if "CombineHarvester" not in sys.modules:
-            try:
-                import CombineHarvester  # noqa: F401
-            except ImportError:
-                for name in (
-                    "CombineHarvester",
-                    "CombineHarvester.CombineTools",
-                    "CombineHarvester.CombineTools.ch",
-                ):
-                    sys.modules[name] = mock.MagicMock()
-        from StatInference.dc_make.maker import DatacardMaker
-
-        solution = types.SimpleNamespace(
-            accepted=False,
-            has_zero_integral=False,
-            has_negative_integral=False,
-            negative_bins=set(),
-            negative_bins_within_error=set(),
-            relevant_negative_bins=set(),
-            non_finite_bins=set(),
-            donors_insufficient=False,
-        )
-        for name, value in fields.items():
-            setattr(solution, name, value)
-        process = types.SimpleNamespace(allow_negative_bins_within_error=process_allows)
-        return DatacardMaker.fallbackReasons(solution, final_integral, process)
-
-    def test_every_reason(self):
-        self.assertEqual(self.reasons(non_finite_bins={2}), ["non_finite_bins"])
-        self.assertEqual(self.reasons(has_zero_integral=True), ["zero_integral"])
-        self.assertEqual(
-            self.reasons(has_negative_integral=True), ["negative_integral"]
-        )
-        self.assertEqual(
-            self.reasons(
-                negative_bins={1, 3},
-                negative_bins_within_error={3},
-                relevant_negative_bins={3},
-                donors_insufficient=True,
-                process_allows=False,
-            ),
-            [
-                "negative_bin_in_signal_bins",
-                "negative_bin_beyond_n_sigma",
-                "negative_bin_not_allowed",
-                "negative_bins_exceed_donors",
-            ],
-        )
-        self.assertEqual(
-            self.reasons(accepted=True, final_integral=0.0),
-            ["zero_integral_after_balancing"],
-        )
 
 
 if __name__ == "__main__":
