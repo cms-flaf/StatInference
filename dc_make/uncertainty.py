@@ -320,17 +320,13 @@ class MultiValueLnNUncertainty(Uncertainty):
             # Patterns as everywhere else (Uncertainty.hasMatch): an exact name, or a
             # regex when it starts with ^ -- the only way to name a per-mass signal
             # (GluGluToRadion_bbWW_2L_300) without listing every mass.
-            if not Uncertainty.hasMatch(process, list(processes)):
+            if not Uncertainty.hasMatch(process, processes):
                 continue
-            if era is not None and not Uncertainty.hasMatch(era, list(eras)):
+            if era is not None and not Uncertainty.hasMatch(era, eras):
                 continue
-            if channel is not None and not Uncertainty.hasMatch(
-                channel, list(channels)
-            ):
+            if channel is not None and not Uncertainty.hasMatch(channel, channels):
                 continue
-            if category is not None and not Uncertainty.hasMatch(
-                category, list(categories)
-            ):
+            if category is not None and not Uncertainty.hasMatch(category, categories):
                 continue
             return self.values[key]
         return None

@@ -51,3 +51,4 @@ jobs:
           StatInference/test/test_card_config.py
           StatInference/test/test_external_limits.py
           StatInference/test/test_storage_keys.py
+          StatInference/test/test_multivalue_lnn.py
