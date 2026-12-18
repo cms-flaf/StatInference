@@ -79,9 +79,11 @@ class Process:
             if model_params and not param_dependent_bkg:
                 return False
             return True
-        if not model_params:
+        # None: the bin belongs to no model point. {} is the one point of a model without
+        # parameters (non-resonant), which every signal of such a model matches.
+        if model_params is None:
             return False
-        for param, value in self.params.items():
+        for param, value in (self.params or {}).items():
             if model_params[param] != value:
                 return False
         return True
@@ -128,6 +130,10 @@ class Process:
                     allow_negative_integral=allow_negative_integral,
                     channels=channels,
                     categories=categories,
+                    # A signal of a model without parameters is that model's one point,
+                    # {}: with None it would match no parameter bin, and every
+                    # uncertainty would skip it (hasCompatibleModelParams).
+                    params={} if is_signal else None,
                 )
             ]
 

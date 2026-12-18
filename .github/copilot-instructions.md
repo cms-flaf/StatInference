@@ -26,13 +26,23 @@ histogram?*
 - `resolveNegativeBins` (`common/tools.py`) rejects a shape with a **negative integral** before it
   ever looks at whether individual bins are negative-within-error. The per-process flags
   `allow_zero_integral`, `allow_negative_integral`, `allow_negative_bins_within_error` and
-  `max_n_sigma_for_negative_bins` each switch off part of that protection.
+  `max_n_sigma_for_negative_bins` each switch off part of that protection. A nominal shape
+  whose integral is negative is never written as it is -- CombineHarvester would write it
+  flipped in sign, and text2workspace does not check a negative rate -- so with
+  `allow_negative_integral` the process enters that bin empty, with a warning, and
+  `addProcess` raises for any negative nominal shape that still reaches it (a signal's).
 - **Treat a new or widened `allow_*` flag as a finding** unless the PR explains why that
   process's shape is legitimately in that state. The honest fix is usually more statistics or
   dropping the process from the card, not disabling the guard. An amc@NLO sample with negative
   event weights and too few events is *not* a reason to allow a negative integral — it is a
   reason not to use it.
 - A shape that silently becomes empty is worse than one that raises. Prefer failing loudly.
+- A non-resonant card's limit has two more flags of its own, read by `NonResonantLimitsTask`
+  and recorded in its `limits.json`: `allow_no_background` (text2workspace accepts a datacard
+  bin without background, which then enters the fit as a signal-only term) and
+  `allow_incomplete_limits` (a set of expected limits with a quantile missing or at the search
+  cap is recorded as null instead of failing). Both are meant for integration-test cards only;
+  the same rule applies to them, and on an analysis card they are a finding.
 
 ### Datacards
 
@@ -45,6 +55,16 @@ histogram?*
 - A signal process with model parameters needs `param_values`; `param_dependent_bkg` changes how
   backgrounds are matched to a parameter point. Check that a change to one is reflected in the
   other.
+- `model: parameters:` decides the kind of a card, and must be a list: `[ ]` makes it
+  non-resonant (no mass scan, one datacard per era), anything else resonant. The top-level
+  `type:` key is not read. A non-resonant card cannot have `preprocess:`, and needs `hh_model`,
+  the HH physics model of its limit in dhi's form; its signal processes must be named as that
+  model labels its samples (`<label>` or `<label>_<suffix>`), since dhi matches them by that
+  prefix and drops a signal outside the model's basis without an error. A renamed signal, or a
+  model whose basis the card does not cover, changes the limit.
+- The limit of a non-resonant card is on the HH signal strength `r` at the SM couplings through
+  that model, never with combine's default physics model, where one `r` scales the sum of
+  every signal process. Blinded by default: `--unblinded` writes to its own output.
 - Histogram names are built from the card and must match what the analysis actually wrote. A
   rename on either side is a silent failure at datacard time.
 - In the modules that load ROOT through `importROOT` (`dc_make`), a histogram read (`readHist`)
@@ -69,24 +89,29 @@ histogram?*
   `era=` keyword in `req()`; `self.global_params`, `self.setup`, `self.fs_*`
   (except `fs_default` and `fs_StatInference`) and `self.datasets` are not checked statically and raise `EraScopeError` only
   when run over several eras, which the unit tests do (three eras) — flag them in review.
-- The tasks a run starts from that are not workflows (`ResonantLimitsTask`, the plot tasks,
-  `ResonantLimitsAndHistPlotTask`) check the eras against the cards when they are constructed
-  (`check_card_eras`), so the error stops `law run` before scheduling; the card workflows check
-  when they build their map, never in `__init__` (FLAF constructs them over single eras).
+- The tasks a run starts from that are not workflows (`ResonantLimitsTask`,
+  `NonResonantLimitsTask`, the plot tasks, `ResonantLimitsAndHistPlotTask`,
+  `NonResonantLimitsAndHistPlotTask`) check the eras against the cards when they are
+  constructed (`check_card_eras`), so the error stops `law run` before scheduling; the card
+  workflows check when they build their map, never in `__init__` (FLAF constructs them over
+  single eras). The same tasks refuse at construction a card of the wrong kind, a run with no
+  card of their kind, and (the wrappers) a card variable the active histogram flavour does
+  not have: a check made while scheduling instead hangs a `keep_alive` worker.
 - The analysis names its datacard *cards* in `global.yaml`'s `StatInference` block: `cards:`
   (name → file) or `config:` (one card, named after its file); `common/card_config.py` reads
   them, merging a card's `include:` files with no override (anything set twice raises, also a
   key repeated in one file). A change there must keep "every ambiguity raises".
 - `CreateDatacardsTask` and `PreprocessShapesTask` are one workflow each whose branches are
-  `{card, era[, mass]}`, card by card in the order of `cards:`, each card's eras in the order of
-  its `eras:`; `era` may be a group era (`era_groups:`), never in the task's `era` because FLAF's
+  `{card, era, mass}`, card by card in the order of `cards:`, each card's eras in the order of
+  its `eras:`, each era's masses in order; a non-resonant card has one branch per era with
+  `mass` None, whose output has no mass directory; `era` may be a group era (`era_groups:`), never in the task's `era` because FLAF's
   `Setup` knows only real eras. `get_sub_eras(card_era, card)` lists the real eras whose
   histograms feed a card's era; `MergedHists` reads each with `hist_era` from that era's own
   `fs_Hists` (`get_fs("Hists")`, which falls back to `fs_HistTuple`: where FLAF's
   `HistMergerTask` writes them; never `fs_HistTuple` directly).
-- `ResonantLimitsTask` and the plot tasks are `CardTask`s: with `--card X` they require only
-  X's datacard branches (so only X is built and preprocessed); without it they stand for every
-  card. The construction-time era check covers every card, since the workflows' maps do.
+- `ResonantLimitsTask`, `NonResonantLimitsTask` and the plot tasks are `CardTask`s: with
+  `--card X` they require only X's datacard branches (so only X is built, and preprocessed if
+  resonant); without it they stand for every card of their kind (`card_has_work`). The construction-time era check covers every card, since the workflows' maps do.
 - Outputs are keyed on the version, the card and its era, the job state and the logs on the
   version and the class (`store_parts()`, `remote_log_dir_target()`), never on `--era`, so a
   run over more eras resumes the same jobs. The scripts of the chain get the card as one merged
@@ -129,13 +154,13 @@ repository has nowhere to put it.
 
 ## Repository facts
 
-Verified 2026-08-27 (Tests row 2026-10-29); re-check before relying on any of it.
+Verified 2026-08-27 (Tests row 2026-12-18); re-check before relying on any of it.
 
 | | |
 |---|---|
 | Layout | `dc_make/` (datacard construction: `maker.py`, `create_datacards.py`, `process.py`, `model.py`, `uncertainty.py`, `binner.py`), `bin_opt/` (binning optimisation and limits), `common/` (`tools.py`, `param_parse.py`), `law/tasks.py`, `fit_val/`, `config/`, `legacy/`, `test/` (unit tests and their scratch analysis) |
 | Consumers | HH_bbtautau and HH_bbWW use this as a submodule; H_mumu does not |
 | Cards | analysis-side, listed in the analysis's `global.yaml` (`StatInference.cards`), e.g. `HH_bbWW/config/Datacards/DL/dl_spin0.yaml` (includes `../systematics.yaml` and `dl_common.yaml`) or the CI's `CI/CI_card_DL.yaml` |
-| Tests | `test/test_law_chain.py` (the law tasks on the real FLAF and law classes over a scratch analysis, `test/statinference_fixture.py`: per card the outputs, inputs and payload commands), `test/test_card_eras.py` (the card workflows over several eras) `test/test_shape_plots.py` (which histograms a card's shape plots show, through `input_categories`), `test/test_card_config.py` (the card loader's merge rules and errors, `cards:`/`config:`, a chain over several cards, `--card`), `test/test_storage_keys.py` (`fs_Hists` read, `fs_StatInference` written) and `test/test_external_limits.py`; no ROOT, Combine or dhi; run by `unit-tests` against a pinned FLAF commit. `test/test_hist_ownership.py` (no histogram copy or fit function of `dc_make` left owned by nobody) needs ROOT, is marked `needs_root` and is not run by `unit-tests` |
+| Tests | `test/test_law_chain.py` (the law tasks on the real FLAF and law classes over a scratch analysis, `test/statinference_fixture.py`: per card the outputs, inputs and payload commands), `test/test_card_eras.py` (the card workflows over several eras) `test/test_shape_plots.py` (which histograms a card's shape plots show, through `input_categories`), `test/test_card_config.py` (the card loader's merge rules and errors, `cards:`/`config:`, a chain over several cards, `--card`), `test/test_storage_keys.py` (`fs_Hists` read, `fs_StatInference` written), `test/test_external_limits.py` and `test/test_nonresonant.py` (a non-resonant card next to a resonant one: its branches and outputs, which task takes which kind, the refusals at construction, the wrappers' plot variables, `NonResonantLimitsTask.run()` with combineCards.py and dhi mocked, `parse_limits`); no ROOT, Combine or dhi; run by `unit-tests` against a pinned FLAF commit. `test/test_hist_ownership.py` (no histogram copy or fit function of `dc_make` left owned by nobody) needs ROOT, is marked `needs_root` and is not run by `unit-tests` |
 | Workflows | `formatting-check`, `unit-tests`, `repo-sanity-checks` (FLAF's sanity checks and FLAF's `run_tools/check_era_rename.py` for leftovers of the `period` → `era` rename), `trigger-flaf-integration`. Formatting is checked automatically — do not comment on it. A change to an assertion of `test/test_law_chain.py` (not to its helpers) changes what the chain is guaranteed to read, write or run — comment on it |
 | Integration test | Triggered by `@cms-flaf-bot please test`; the pipeline configuration lives in `cms-flaf/FLAF_ci` |

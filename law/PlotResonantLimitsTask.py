@@ -63,6 +63,9 @@ class PlotResonantLimitsTask(DhiPlotMixin, CardTask):
         return self.output_dir_target(self.version, "LimitPlots", self.this_card)
 
     def card_has_work(self, card):
+        # a non-resonant card has no mass scan to plot, and no ResonantLimitsTask
+        if self.is_nonresonant(card):
+            return False
         return bool(self.get_config_data(card).get("limit_plots"))
 
     def _resolve_config_path(self, path):

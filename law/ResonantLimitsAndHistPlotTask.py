@@ -11,6 +11,9 @@ class ResonantLimitsAndHistPlotTask(StatInferenceTask):
     """The limits, and the plots of the histograms that went into them, from one
     `law run`.
 
+    The plots are the cards' variables only. A card variable that the active histogram
+    flavour does not have is refused when the task is constructed (see plot_variables).
+
     Depends on ResonantLimitsTask, not PlotResonantLimitsTask: this task is about getting
     the limits together with their input histograms, and the limit plots the configuration
     declares in `limit_plots` are asked for separately, by running PlotResonantLimitsTask.
@@ -29,14 +32,28 @@ class ResonantLimitsAndHistPlotTask(StatInferenceTask):
 
     check_card_eras = True
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Built now rather than in requires(), so that a card it refuses, or a run in
+        # which no card is of its kind, stops `law run` here (see check_card_eras).
+        self.limits_task = ResonantLimitsTask.req(self)
+        self.plot_vars = self.plot_variables(
+            [card for card in self.card_names() if not self.is_nonresonant(card)]
+        )
+
     def requires(self):
         # The histograms to plot are the ones the cards were built from, which live under
         # hists_version -- req() would otherwise copy this task's own version and schedule
         # a fresh production of them under it. One HistPlotTask over every era of --era,
-        # which holds every real era behind the cards (and may hold more, plotted too).
+        # which holds every real era behind the cards (and may hold more, plotted too),
+        # restricted to the cards' variables.
         return [
-            ResonantLimitsTask.req(self),
-            HistPlotTask.req(self, version=self.input_hists_version),
+            self.limits_task,
+            HistPlotTask.req(
+                self,
+                version=self.input_hists_version,
+                variables=self.plot_vars,
+            ),
         ]
 
     def output(self):

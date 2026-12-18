@@ -479,5 +479,75 @@ class TestCreateDatacards(unittest.TestCase):
             self.assertEqual(summary[category], len(self.issues[category]), category)
 
 
+NEGATIVE_INTEGRAL_CARD = """
+analysis: test
+type: resonant
+model:
+  parameters: [ MX ]
+  param_dependent_bkg: true
+  input_file_pattern: ${ERA}_${MX}.root
+signalFractionForRelevantBins: 0.2
+eras: [ Run3_2022 ]
+channels: [ eE ]
+categories: [ SR ]
+processes:
+  - process: data_obs
+    is_data: true
+    is_asimov_data: true
+  - process: Signal_${MX}
+    param_values: [ 300 ]
+    is_signal: true
+  - process: QCD
+    allow_negative_bins_within_error: true
+    max_n_sigma_for_negative_bins: 100
+    allow_negative_integral: true
+uncertainties: [ ]
+"""
+
+NEGATIVE_INTEGRAL_CHILD = PRELUDE + """
+shapes = {
+    "Signal_300": ([1, 1, 16, 1], None),
+    "QCD": ([-30, 5, 4, 1], [50, 5, 5, 5]),
+}
+tmp, out = sys.argv[2], sys.argv[3]
+write_input(os.path.join(tmp, "Run3_2022_300.root"), {("eE", "SR"): shapes})
+maker = DatacardMaker(os.path.join(tmp, "card.yaml"), tmp)
+signal, qcd = maker.processes["Signal_300"], maker.processes["QCD"]
+maker.getShape(signal, "Run3_2022", "eE", "SR", signal.params)
+h = maker.getShape(qcd, "Run3_2022", "eE", "SR", signal.params)
+maker.writeIssues(out)
+for f in maker.input_files.values():
+    f.Close()
+print(json.dumps([h.GetBinContent(n) for n in range(0, 6)]))
+"""
+
+
+class TestNegativeIntegralNominal(unittest.TestCase):
+    """A nominal accepted with a negative integral (allow_negative_integral) enters its bin
+    empty, and is listed with the other empty nominals, with the integral it had."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp, out, cls.stdout = run_child(
+            NEGATIVE_INTEGRAL_CHILD, NEGATIVE_INTEGRAL_CARD
+        )
+        cls.contents = json.loads(cls.stdout.strip().splitlines()[-1])
+        cls.issues = load_strict(os.path.join(out, "datacard_issues_MX_300.json"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_the_shape_is_emptied(self):
+        self.assertEqual(self.contents, [0.0] * 6)
+        self.assertIn("the process enters this bin empty", self.stdout)
+
+    def test_it_is_listed_as_an_empty_nominal(self):
+        (r,) = self.issues["empty_nominals"]
+        self.assertEqual((r["process"], r["era"]), ("QCD", "Run3_2022"))
+        self.assertAlmostEqual(r["integral"], -20.0)
+        self.assertEqual(self.issues["summary"]["empty_nominals"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

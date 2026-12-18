@@ -125,9 +125,11 @@ The name is used for the law branches (`{card, era[, mass]}`), the output paths
 (`Datacards/<card>/<era>/...`, `ResonantLimitsTask/<card>/...`, `LimitPlots/<card>`,
 `ImpactPlots/<card>`); it does not appear in the datacards.
 
-- **`--card <name>`** on `ResonantLimitsTask`, `PlotResonantLimitsTask` and
-  `PlotPullsAndImpactsTask` builds, preprocesses and fits that card only. Without it they run
-  every card; the plot tasks leave out (and name) a card that declares no plots.
+- **`--card <name>`** on `ResonantLimitsTask`, `PlotResonantLimitsTask`,
+  `PlotPullsAndImpactsTask` and `NonResonantLimitsTask` builds (and, for a card with
+  `preprocess:`, preprocesses) and fits that card only. Without it they run every card; the plot tasks leave out (and name) a card that
+  declares no plots, and each limits task leaves out the cards of the other kind (see
+  *Non-resonant cards*).
 - `--era` must still hold the eras of **every** card, also with `--card`: the datacard
   workflows' branch maps are built over all cards. A task refuses a missing era when it is
   constructed.
@@ -152,6 +154,86 @@ python3 StatInference/common/card_config.py <card.yaml>
 
 The chain hands its scripts (the preprocess step, `create_datacards.py`) the merged card as one
 file, `card_config.yaml`, kept next to their output. See `common/card_config.py` for the rules.
+
+## Non-resonant cards
+
+A card whose model has no parameters is non-resonant:
+
+```yaml
+model:
+  parameters: [ ]
+  input_file_pattern: ${ERA}/ggF_DNN_HH/ggF_DNN_HH.root
+```
+
+It has no mass scan: `CreateDatacardsTask` builds one branch per card era, with mass `None`
+(the `{card, era, mass}` layout of the resonant cards), writes it to
+`Datacards/<card>/<era>/` without a mass directory and passes no `--param_values`; a global
+`param_values` does not restrict it. Its signals are the model's one point, so every
+uncertainty that names them applies to them. `parameters` must be a list, and only an empty
+one makes a card non-resonant. The top-level `type:` key is not read.
+
+Refused when a task is constructed (so `law run` stops before scheduling): a `parameters`
+that is not a list, a non-resonant card with a `preprocess:` step or without `hh_model`, a
+card of the wrong kind
+for a limits task (also a single card without `--card`), a run in which no card is of the
+task's kind, and the per-card checks of `NonResonantLimitsTask` below.
+
+- **`hh_model`** (required on a non-resonant card) names the HH physics model of the limit
+  in dhi's form, e.g. `dhi.models.hh_model_NNLOFix_13p6.model_default`. The card's signal
+  processes are named as the model labels its samples (`<label>` or `<label>_<suffix>`);
+  dhi drops the signals outside the model's sample basis when it combines the datacards.
+- **`NonResonantLimitsTask`** computes the asymptotic CLs upper limit on the HH signal
+  strength `r` at the SM couplings, for each card era and for the combination of its
+  top-level eras, through dhi (`MergeUpperLimits` with the card's `hh_model`, a one-point
+  scan of `kl` at 1), as `ResonantLimitsTask` does its fits. `--workflow` reaches dhi's
+  `UpperLimits` and `CreateWorkspace`. These dhi settings are made when the task is
+  constructed, in the process that schedules (with several workers luigi runs `run()` in a
+  forked process, which the dhi tasks never see). The task also points `COMBINE_SRC` at
+  FLAF's own combine (`$FLAF_COMBINE_PATH`) when neither it nor `CMSSW_BASE` is set: the HH
+  models' `SMHiggsBuilder` needs it for combine's Higgs data tables. Both reach the dhi
+  commands of the `law run` itself, not dhi jobs on HTCondor. It writes
+  `NonResonantLimitsTask/<card>/combined/<blinded|unblinded>/limits.json`:
+
+  ```json
+  {"poi": "r", "physics_model": "<hh_model>", "point": "kl,1,1,1", "blinded": true,
+   "allow_no_background": false, "allow_incomplete_limits": false,
+   "limits": {"<era>": {"expected": {"2.5": ..., "16": ..., "50": ..., "84": ..., "97.5": ...},
+                        "observed": null},
+              "combined": {...}}}
+  ```
+
+  and the combined card to `Datacards/<card>/combined`. A card era may not be named
+  `combined`. The top of each era's datacard directory must hold exactly one datacard.
+- **Blinding.** By default the limits are expected only, from the background-only Asimov
+  dataset (a-priori). `--unblinded` fits the data: it adds the observed limit, and the
+  expected band is then taken after the fit (a-posteriori). It is refused for a card whose
+  `data_obs` is Asimov. The two modes write separate outputs, so a default run never reads
+  an unblinded result.
+- **Incomplete fits.** combine can exit 0 with some quantiles missing (dhi leaves them NaN),
+  and a limit at the
+  upper end of its search (200 × rMax) is where the search stopped, not a limit. Either one
+  makes the task raise, unless the card sets `allow_incomplete_limits: true`. Then the
+  whole expected set (or the observed limit) is recorded as `null`, with a warning.
+- **`allow_no_background: true`** passes `--X-allow-no-background` to dhi's
+  `text2workspace.py` (`[CreateWorkspace] custom_args`, set for the whole process, so two
+  cards of one run that disagree on it are refused), which accepts a datacard bin (channel ×
+  category) without
+  background; the bin enters the fit as a signal-only term. It prints a warning and is
+  recorded in `limits.json`. The check it lifts is per datacard bin: a histogram bin
+  without background is not caught either way. Such a card also needs
+  `allow_zero_integral: true` on its Asimov `data_obs`, or the datacard step refuses the
+  empty histogram.
+- Both flags must be YAML booleans, and both are meant for integration-test cards, whose
+  few events can leave a bin empty or a fit unfinished. Analysis cards leave them unset.
+- **`NonResonantLimitsAndHistPlotTask`** is the counterpart of
+  `ResonantLimitsAndHistPlotTask`: the limits and the HistPlots of the histograms behind them.
+  Both wrappers plot the cards' variables only (HistPlotTask's `variables`), and refuse at
+  construction a card variable that the active `histTuple_flavor` does not have. The
+  non-resonant one also refuses, a card discriminant that the plots would draw with data and
+  no blinding: its `histograms.yaml` entry needs `blind` or `blind_ranges`, or global.yaml
+  `plot_wantData_<variable>: false`.
+- `ResonantLimitsTask`, `PlotResonantLimitsTask` and `PlotPullsAndImpactsTask` leave
+  non-resonant cards out, and `NonResonantLimitsTask` resonant ones.
 
 ## Datacard issues
 
@@ -189,7 +271,11 @@ histograms it reads and the commands it runs. `test/test_card_eras.py` checks th
 workflows over several eras, and `test/test_shape_plots.py` which histograms the shape plots
 of a card show, for categories read through `input_categories`.
 `test/test_card_config.py` checks the card loader's merge rules and a chain over several
-cards, one of them with an include (not yet in the `unit-tests` workflow's file list).
+cards, one of them with an include. `test/test_nonresonant.py` checks a non-resonant card next
+to a resonant one: its branches, outputs and inputs, which task takes which card, the
+configurations refused at construction, the variables each wrapper plots,
+`NonResonantLimitsTask.run()` with combineCards.py and dhi mocked, and the checks of the
+limits (`parse_limits`).
 They need no ROOT, Combine or dhi. The `unit-tests` workflow runs them against a pinned FLAF
 commit; to run them locally, put a FLAF checkout at that commit (`ref:` in
 `.github/workflows/unit-tests.yaml`) next to this one and run from the directory holding both:
@@ -198,5 +284,7 @@ commit; to run them locally, put a FLAF checkout at that commit (`ref:` in
 pip install pyyaml numpy luigi==3.8.1 law==0.1.21 pytest
 PYTHONPATH=$PWD python -m pytest -q StatInference/test/test_law_chain.py \
     StatInference/test/test_card_eras.py StatInference/test/test_shape_plots.py \
-    StatInference/test/test_card_config.py
+    StatInference/test/test_card_config.py StatInference/test/test_external_limits.py \
+    StatInference/test/test_storage_keys.py StatInference/test/test_nonresonant.py \
+    StatInference/test/test_multivalue_lnn.py
 ```

@@ -55,6 +55,9 @@ class PlotPullsAndImpactsTask(DhiPlotMixin, CardTask):
         return self.output_dir_target(self.version, "ImpactPlots", self.this_card)
 
     def card_has_work(self, card):
+        # its fits are ResonantLimitsTask's, which takes no non-resonant card
+        if self.is_nonresonant(card):
+            return False
         return bool(self.get_config_data(card).get("impact_plots"))
 
     def entry_eras(self, entry):

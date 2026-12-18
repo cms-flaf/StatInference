@@ -48,6 +48,18 @@ class StatInferenceTask(Task):
         super().__init__(*args, **kwargs)
         if self.check_card_eras:
             self.card_eras()
+            self.check_card_kinds()
+
+    def check_card_kinds(self):
+        """Refuse, at construction (see check_card_eras), a card whose kind cannot be
+        built: a `parameters` that is not a list (is_nonresonant), and a non-resonant
+        card with a `preprocess:` step, which is defined per mass point."""
+        for card in self.card_names():
+            if self.is_nonresonant(card) and self.preprocess_config(card):
+                raise ValueError(
+                    f"{self.datacard_config_path(card)}: a `preprocess:` step is not "
+                    "supported for a card without model parameters (non-resonant)"
+                )
 
     # The Hists_merged tree to read. Separate from `version`, which names what this chain
     # *writes*: re-binning or re-fitting under a new version must not require the input
@@ -183,6 +195,27 @@ class StatInferenceTask(Task):
             self.version, "logs", self.__class__.__name__, fs=self.fs_default
         )
 
+    def check_staging_source(self, local_dir, sources):
+        """Raise if the local mirror `local_dir` and a datacard output it is staged from
+        overlap. That happens when fs_StatInference (or fs_default) is a local directory
+        equal to the analysis data path: staging clears the mirror first, which would delete
+        CreateDatacardsTask's own output before it is copied."""
+        local = os.path.realpath(local_dir)
+        for source in sources:
+            if not isinstance(source, law.LocalTarget):
+                continue
+            path = os.path.realpath(source.abspath)
+            if (
+                path == local
+                or path.startswith(local + os.sep)
+                or local.startswith(path + os.sep)
+            ):
+                raise RuntimeError(
+                    f"{self.get_task_family()}: the datacards at {path} would be deleted "
+                    f"by staging them to {local_dir}: fs_StatInference (or fs_default) is "
+                    "the local analysis data path. Point it at another directory."
+                )
+
     def datacards_dir(self, era, card=None):
         """Local directory holding the datacards of one card and era.
 
@@ -285,12 +318,38 @@ class StatInferenceTask(Task):
         """
         return self.get_config_data(card).get("campaigns", {}).get(era)
 
+    def is_nonresonant(self, card=None):
+        """A model without parameters (``parameters: [ ]``): no mass scan. Such a card is
+        built as a single point per era whose mass is None, so it keeps the
+        (card, era, mass) branch layout of the resonant cards.
+
+        Only an explicit empty list makes a card non-resonant: `parameters` must be a
+        list, so a resonant card that forgot it (or wrote `parameters:` alone) raises
+        rather than being built without its mass scan."""
+        parameters = self.get_config_data(card)["model"].get("parameters")
+        if not isinstance(parameters, list):
+            raise ValueError(
+                f"{self.datacard_config_path(card)}: the model's 'parameters' must be a "
+                f"list, not {parameters!r}; set 'parameters: [ ]' for a model without "
+                "parameters (non-resonant)"
+            )
+        return not parameters
+
+    @staticmethod
+    def point_has_mass(point, mass):
+        """Whether model point `point` ({parameter: value}, {} for a non-resonant card)
+        is the mass point `mass` (None for a non-resonant card)."""
+        return mass in point.values() if point else mass is None
+
     def get_masses(self, card=None):
         """Every parameter value the configuration declares, across all processes.
 
         Not restricted to signals: with ``param_dependent_bkg`` a background can be
         parameterised too, and its histograms live in the same per-mass input file.
+        A non-resonant card has the one point [None].
         """
+        if self.is_nonresonant(card):
+            return [None]
         masses = set()
         for proc in self.get_config_data(card).get("processes", []):
             if not isinstance(proc, dict):
@@ -313,8 +372,14 @@ class StatInferenceTask(Task):
         data = self.get_config_data(card)
         model = data["model"]
         pattern = model["input_file_pattern"]
-        param_name = model["parameters"][0]
+        if self.is_nonresonant(card):
+            # Non-resonant: no mass scan -- one point with no parameters, whose
+            # variable the configuration names directly in input_file_pattern.
+            rel = Template(pattern).safe_substitute({"ERA": "ERA"})
+            variable = os.path.basename(os.path.dirname(rel))
+            return {variable: [{}]}
 
+        param_name = model["parameters"][0]
         points = {}
         for mass in self.get_masses(card):
             rel = Template(pattern).safe_substitute({"ERA": "ERA", param_name: mass})
@@ -335,12 +400,46 @@ class StatInferenceTask(Task):
         """
         return sorted(self.get_variable_points(card))
 
+    def plot_variables(self, cards):
+        """The `variables` selection of the HistPlotTask that plots the inputs of `cards`:
+        their variables, comma-separated. Each has to be a variable of the active histogram
+        flavour (histTuple_flavor) in every era of --era -- HistPlotTask plots only those,
+        and would leave one out with a printed warning -- or this raises."""
+        variables = sorted(
+            {v for card in cards for v in self.get_required_variables(card)}
+        )
+        missing = {}
+        for era in self.era:
+            setup = self.setup_for(era)
+            names = {
+                v["name"] if isinstance(v, dict) else v
+                for v in setup.histTuple_plot_vars
+            }
+            for variable in variables:
+                if variable not in names:
+                    missing.setdefault(variable, []).append(
+                        f"{era} ({setup.histTuple_flavor})"
+                    )
+        if missing:
+            raise ValueError(
+                f"{self.get_task_family()}: the cards read variables that the active "
+                "histogram flavour does not plot: "
+                + "; ".join(
+                    f"{v} in {', '.join(e)}" for v, e in sorted(missing.items())
+                )
+                + ". Run with a histTuple_flavor that has them."
+            )
+        return ",".join(variables)
+
     def card_masses(self, card=None):
         """The mass points a card is built for: those of global.yaml's StatInference
         `param_values` that the card declares, if it restricts them, else every value the
         card declares. One global list serves every card, so a mass one card lacks is
         simply not built for it (check_requested_masses() refuses one no card has)."""
         own = self.get_masses(card)
+        if self.is_nonresonant(card):
+            # param_values restricts mass scans; a card without one is always built.
+            return own
         requested = list(self.statinference_settings().get("param_values") or [])
         return [m for m in requested if m in own] if requested else own
 
@@ -348,7 +447,12 @@ class StatInferenceTask(Task):
         """Refuse a `param_values` mass no card declares: most likely a typo, and it
         would otherwise just build nothing."""
         requested = self.statinference_settings().get("param_values") or []
-        known = {m for card in self.card_names() for m in self.get_masses(card)}
+        known = {
+            m
+            for card in self.card_names()
+            if not self.is_nonresonant(card)
+            for m in self.get_masses(card)
+        }
         unknown = [m for m in requested if m not in known]
         if unknown:
             raise ValueError(
@@ -378,7 +482,9 @@ class StatInferenceTask(Task):
         variables = {
             variable
             for variable, points in self.get_variable_points(card).items()
-            if any(value in masses for point in points for value in point.values())
+            if any(
+                self.point_has_mass(point, mass) for point in points for mass in masses
+            )
         }
         return {
             key: req
@@ -454,6 +560,11 @@ class CardTask(StatInferenceTask):
         super().__init__(*args, **kwargs)
         if self.card:
             self.resolve_card(self.card)
+        if self.check_card_eras and self.all_cards:
+            # Build the per-card tasks now, so that a card refused by its own task, or a
+            # run in which no card has anything to do, stops `law run` here and not
+            # while scheduling (see check_card_eras).
+            self.card_tasks()
 
     @property
     def all_cards(self):
